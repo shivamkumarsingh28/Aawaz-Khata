@@ -1,2 +1,4 @@
 /** @type {import('next').NextConfig} */
-module.exports = { experimental: { serverComponentsExternalPackages: ["better-sqlite3"] } };
+module.exports = {
+    allowedDevOrigins: ['*'],
+    serverExternalPackages: ["better-sqlite3"] };

@@ -4,3 +4,12 @@ data/*.db
 .env
 .env.local
 *.log
+apps/mobile/.expo/
+apps/mobile/.env
+apps/mobile/android/
+apps/mobile/ios/
+data/*.db-wal
+data/*.db-shm
+data/
+.env
+

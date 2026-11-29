@@ -1,0 +1,13 @@
+{
+  "id": "aawaz-khata-demo-v1",
+  "steps": [
+    { "id": "voice-entry", "kind": "utterance", "transcript": "Suresh Kumar ko ek packet namak aur do packet doodh udhaar diya, sau rupaye", "confidence": 0.92 },
+    { "id": "confirm-entry", "kind": "confirm", "transcript": "haan", "confidence": 0.98 },
+    { "id": "two-suresh", "kind": "utterance", "transcript": "Suresh ko paanch sau udhaar", "confidence": 0.92 },
+    { "id": "noise-first", "kind": "utterance", "transcript": "umm hmm", "confidence": 0.3 },
+    { "id": "noise-retry", "kind": "utterance", "transcript": "umm hmm", "confidence": 0.3 },
+    { "id": "undo", "kind": "utterance", "transcript": "Pichli entry hata do", "confidence": 0.92 },
+    { "id": "balance-query", "kind": "utterance", "transcript": "Mukesh ka total kitna baki hai?", "confidence": 0.92 },
+    { "id": "daily-summary", "kind": "utterance", "transcript": "Aaj ka kul udhaar kitna hua?", "confidence": 0.92 }
+  ]
+}

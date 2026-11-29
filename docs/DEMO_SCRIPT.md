@@ -1,6 +1,6 @@
 # Demo Script — 3 Minutes (0:00–3:00)
 
-Use the **▶ Demo** button (scripted utterances, no mic needed) or speak the lines yourself. App defaults to Hindi; helper/owner toggle is top-right.
+Use the **▶ Demo** button (scripted utterances, no mic needed) or speak the lines yourself. This script applies to both web and mobile; app defaults to Hindi and has a helper/owner toggle.
 
 | Time | Action | Say / Tap | Expected result |
 |---|---|---|---|

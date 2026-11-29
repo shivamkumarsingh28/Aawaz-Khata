@@ -1,0 +1,25 @@
+services:
+  web:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - HOSTNAME=0.0.0.0
+      - PORT=3000
+      - DATABASE_PATH=${DATABASE_PATH:-/app/data/aawaz.db}
+      - DATABASE_URL=${DATABASE_URL:-}
+      - AUTH_SECRET=${AUTH_SECRET:-demo-only-not-a-secret}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - STT_API_URL=${STT_API_URL:-}
+      - STT_API_KEY=${STT_API_KEY:-}
+      - NEXT_PUBLIC_SHOP_UPI=${NEXT_PUBLIC_SHOP_UPI:-kirana@paytm}
+      - NEXT_PUBLIC_SHOP_NAME=${NEXT_PUBLIC_SHOP_NAME:-Aawaz Khata Kirana}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s

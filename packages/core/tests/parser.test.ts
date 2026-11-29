@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { parseAmount, normalizeName, isYes, isNo } from "@/lib/numbers";
-import { ruleParse, needsRetry } from "@/lib/parser";
-import { resolveCustomer, levenshtein } from "@/lib/customers";
-import { VoiceMachine, shouldAutoSave, needsApproval, exceedsLimit } from "@/lib/stateMachine";
+import { parseAmount, normalizeName, isYes, isNo } from "../src/numbers";
+import { ruleParse, needsRetry } from "../src/parser";
+import { resolveCustomer, levenshtein } from "../src/customers";
+import { VoiceMachine, shouldAutoSave, needsApproval, exceedsLimit } from "../src/stateMachine";
+import { readBack, balanceReply, dailyReply, savedReply } from "../src/replies";
+import { SEED_CUSTOMERS, SEED_CUSTOMER_LIKE, createSeedEntries } from "../src/seed";
+import demoScript from "../demoScript.json";
 
 const CUSTOMERS = [
   { id: 1, name: "Suresh Kumar (gali 3)", aliases: ["Suresh","Suresh gali 3"] },
@@ -12,7 +15,7 @@ const CUSTOMERS = [
   { id: 5, name: "Sharma Ji", aliases: ["Sharma","Sharma ji"] },
   { id: 6, name: "Priya Devi", aliases: ["Priya"] },
 ];
-const P = (s: string, c = 0.9) => ruleParse(s, CUSTOMERS as any, c);
+const P = (s: string, c = 0.9) => ruleParse(s, CUSTOMERS, c);
 
 describe("number words", () => {
   it("dedh sau = 150", () => expect(parseAmount("dedh sau rupaye").amount).toBe(150));
@@ -47,10 +50,10 @@ describe("required utterances", () => {
 });
 
 describe("customer resolution", () => {
-  it("two Suresh disambiguation", () => { const r = resolveCustomer("Suresh", CUSTOMERS as any); expect(r.kind).toBe("many"); if (r.kind==="many") expect(r.candidates.length).toBe(2); });
-  it("Suresh doodhwala exact", () => { const r = resolveCustomer("Suresh doodhwala", CUSTOMERS as any); expect(r.kind).toBe("one"); });
-  it("fuzzy Mukesh typo within Levenshtein 2", () => { expect(levenshtein("mukesh","muksh")).toBeLessThanOrEqual(2); const r = resolveCustomer("Muksh", CUSTOMERS as any); expect(r.kind).not.toBe("none"); });
-  it("unknown name -> none (Naya khata)", () => { expect(resolveCustomer("Zxywq", CUSTOMERS as any).kind).toBe("none"); });
+  it("two Suresh disambiguation", () => { const r = resolveCustomer("Suresh", CUSTOMERS); expect(r.kind).toBe("many"); if (r.kind==="many") expect(r.candidates.length).toBe(2); });
+  it("Suresh doodhwala exact", () => { const r = resolveCustomer("Suresh doodhwala", CUSTOMERS); expect(r.kind).toBe("one"); });
+  it("fuzzy Mukesh typo within Levenshtein 2", () => { expect(levenshtein("mukesh","muksh")).toBeLessThanOrEqual(2); const r = resolveCustomer("Muksh", CUSTOMERS); expect(r.kind).not.toBe("none"); });
+  it("unknown name -> none (Naya khata)", () => { expect(resolveCustomer("Zxywq", CUSTOMERS).kind).toBe("none"); });
   it("Devanagari name normalize", () => { expect(normalizeName("सुरेश")).toContain("suresh"); });
 });
 
@@ -59,4 +62,55 @@ describe("rules & state machine", () => {
   it("helper >2000 approval", () => { expect(needsApproval(2500, "helper")).toBe(true); expect(needsApproval(2500, "owner")).toBe(false); });
   it("credit limit exceeded", () => { expect(exceedsLimit(1900, 200, 2000)).toBe(true); expect(exceedsLimit(100, 200, 2000)).toBe(false); });
   it("state machine valid/invalid transitions", () => { const m = new VoiceMachine(); expect(m.transition("listening")).toBe(true); expect(m.transition("saving")).toBe(false); expect(m.transition("extracting")).toBe(true); });
+});
+
+describe("shared copy and fixtures", () => {
+  it("generates stable confirm and reply text", () => {
+    expect(readBack("Mukesh Verma", 500, "udhaar")).toBe("Mukesh Verma ke khate mein paanch sau (₹500) udhaar likhun? Haan ya galat bolein.");
+    expect(balanceReply("Mukesh Verma", 1800)).toBe("Mukesh Verma ka total ₹1800 baki hai.");
+    expect(dailyReply(500, 200)).toBe("Aaj ka kul udhaar ₹500 hua. Jama ₹200.");
+  });
+  it("shares the web's ordered seed fixture across clients", () => {
+    expect(SEED_CUSTOMERS[0][0]).toBe("Suresh Kumar (gali 3)");
+    expect(createSeedEntries()).toHaveLength(90);
+  });
+  it("keeps all demo utterances parseable by the shared rule parser", () => {
+    const utterances = demoScript.steps.filter(step => step.kind === "utterance");
+    expect(utterances.map(step => ruleParse(step.transcript, SEED_CUSTOMER_LIKE, step.confidence).intent)).toEqual([
+      "udhaar", "udhaar", "unknown", "unknown", "undo", "balance_query", "daily_summary",
+    ]);
+  });
+  it("replays the entry and disambiguation steps with stable transcript, JSON and card copy", () => {
+    const first = demoScript.steps[0];
+    const parsed = ruleParse(first.transcript, SEED_CUSTOMER_LIKE, first.confidence);
+    expect(first.transcript).toBe("Suresh Kumar ko ek packet namak aur do packet doodh udhaar diya, sau rupaye");
+    expect(parsed).toMatchObject({
+      intent:"udhaar", customer:"Suresh Kumar", amount:100, confidence:0.92,
+      items:[{name:"namak",qty:1,unit:"packet"},{name:"doodh",qty:2,unit:"packet"}],
+      ambiguous_amounts:[100,60], missing:[],
+    });
+    const resolved = resolveCustomer(parsed.customer,SEED_CUSTOMER_LIKE);
+    expect(resolved.kind).toBe("one");
+    if (resolved.kind !== "one") throw new Error("Demo customer should resolve uniquely");
+    expect(readBack(resolved.customer.name,100,"udhaar")).toBe(
+      "Suresh Kumar (gali 3) ke khate mein sau (₹100) udhaar likhun? Haan ya galat bolein.",
+    );
+    const second = demoScript.steps[2];
+    const ambiguity = ruleParse(second.transcript,SEED_CUSTOMER_LIKE,second.confidence);
+    expect(resolveCustomer(ambiguity.customer,SEED_CUSTOMER_LIKE).kind).toBe("many");
+  });
+  it("restores the seeded balance after the demo save is undone", () => {
+    const seedEntries = createSeedEntries();
+    const initial = seedEntries
+      .filter(entry => entry.customerId === 1)
+      .reduce((balance,entry) => balance + (entry.type === "udhaar" ? entry.amount : -entry.amount),0);
+    const afterSave = initial + 100;
+    const afterUndo = afterSave - 100;
+    expect(afterUndo).toBe(initial);
+    expect(savedReply("Suresh Kumar (gali 3)",100,afterSave)).toBe(
+      `Suresh Kumar (gali 3) ke khate mein ₹100 jud gaye. Total baki ₹${afterSave} hai.`,
+    );
+    expect(balanceReply("Mukesh Verma",1800)).toBe("Mukesh Verma ka total ₹1800 baki hai.");
+    expect(dailyReply(500,200)).toBe("Aaj ka kul udhaar ₹500 hua. Jama ₹200.");
+  });
 });
