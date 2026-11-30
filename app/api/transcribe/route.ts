@@ -1,17 +1,35 @@
 import { NextResponse } from "next/server";
-// Whisper-compatible fallback. Without STT_API_URL, returns 501 so UI falls back to manual text box.
+import { fireWisprWarmup, getWisprConfig, transcribeRequest } from "@/lib/wispr";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+function clientIp(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return req.headers.get("x-real-ip")?.trim() || "local";
+}
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const wisprCfg = getWisprConfig();
+  const sttConfigured = Boolean(process.env.STT_API_URL?.trim());
+  if (url.searchParams.get("warmup") === "1" && wisprCfg.apiKey) {
+    fireWisprWarmup();
+    return NextResponse.json({ ok: true });
+  }
+  return NextResponse.json({
+    providers: { wispr: Boolean(wisprCfg.apiKey), stt: sttConfigured },
+  });
+}
+
 export async function POST(req: Request) {
-  const url = process.env.STT_API_URL;
-  if (!url) return NextResponse.json({ error: "STT not configured — use text box", fallback: "manual" }, { status: 501 });
-  try {
-    const contentType = req.headers.get("content-type");
-    const body = await req.arrayBuffer();
-    const headers: Record<string, string> = {};
-    if (contentType) headers["content-type"] = contentType;
-    if (process.env.STT_API_KEY) headers.Authorization = `Bearer ${process.env.STT_API_KEY}`;
-    const upstream = await fetch(url, { method: "POST", headers, body });
-    if (!upstream.ok) return NextResponse.json({ error: "STT failed", fallback: "manual" }, { status: 502 });
-    const data: any = await upstream.json();
-    return NextResponse.json({ transcript: data.text ?? "", confidence: 0.85 });
-  } catch { return NextResponse.json({ error: "STT failed", fallback: "manual" }, { status: 502 }); }
+  const contentType = req.headers.get("content-type");
+  const body = new Uint8Array(await req.arrayBuffer());
+  const outcome = await transcribeRequest({
+    contentType,
+    body,
+    clientIp: clientIp(req),
+  });
+  return NextResponse.json(outcome.body, { status: outcome.status });
 }

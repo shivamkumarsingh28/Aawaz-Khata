@@ -6,3 +6,4 @@ export * from "./stateMachine";
 export * from "./strings";
 export * from "./replies";
 export * from "./seed";
+export * from "./dialog";

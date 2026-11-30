@@ -13,6 +13,11 @@ services:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - STT_API_URL=${STT_API_URL:-}
       - STT_API_KEY=${STT_API_KEY:-}
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
+      - WISPR_API_URL=${WISPR_API_URL:-https://platform-api.wisprflow.ai/api/v1/dash/api}
+      - WISPR_LANGUAGES=${WISPR_LANGUAGES:-hi,en}
+      - WISPR_ASSUMED_CONFIDENCE=${WISPR_ASSUMED_CONFIDENCE:-0.75}
+      - WISPR_TIMEOUT_MS=${WISPR_TIMEOUT_MS:-10000}
       - NEXT_PUBLIC_SHOP_UPI=${NEXT_PUBLIC_SHOP_UPI:-kirana@paytm}
       - NEXT_PUBLIC_SHOP_NAME=${NEXT_PUBLIC_SHOP_NAME:-Aawaz Khata Kirana}
     volumes:

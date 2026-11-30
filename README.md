@@ -146,14 +146,53 @@ Status key: **Working** = implemented and covered by the shared test suite or ve
 | Demo mode | The **â–¶ Demo** button replays 8 scripted steps through the real parser â€” no mic needed | Working |
 | PWA basics | `manifest.json`, an install icon, and a service worker that caches `/` and the manifest | Partial â€” network-first with cache fallback for GET requests; not a full offline app |
 | Optional LLM extraction | If `ANTHROPIC_API_KEY` is set, Claude extracts the JSON; any error or invalid output falls back to the rule parser | Partial â€” code exists, but it was **not tested with a real key** during this README's verification |
-| Speech-to-text API route (`/api/transcribe`) | Proxies audio to a Whisper-compatible `STT_API_URL`; returns 501 when not configured | Partial â€” the route exists and was verified to return 501, but the web UI **does not call it**. If Web Speech is unavailable, the UI shows the manual box directly |
-| Login / authentication | â€” | Not included â€” there is no login screen, no users table, no session, no auth secret |
+| Speech-to-text API route (`/api/transcribe`) | Proxies audio; optional Wispr Flow provider then legacy `STT_API_URL`; 501 when neither configured | Partial — **Unverified** with a real provider (501 path + GET status shape verified). Web UI calls it only when the Wispr engine is selected; see `docs/WISPR_API.md` |
+| Wispr Flow speech-to-text (optional) | Optional WISPR_API_KEY provider: browser records, converts to 16 kHz WAV, server calls Wispr, else falls back | Partial — **Unverified** (no real key/microphone test); see docs/WISPR_API.md |
+| Conversation mode (hands-free multi-turn) | Mic tap once; app asks and auto-listens for haan/galat, customer choice, sau/saath, new-khata, limit/mismatch answers; chat transcript + tap buttons + Cancel | Working — verified with fake SpeechRecognition/TTS in Playwright (real mic unverified); see docs/DIALOG.md |
+| Chalte rahein (hands-free) setting | After a finished entry, reopen mic for next command (default OFF, localStorage) | Working — toggle persists; verified in Settings UI tests |
+| Speech engine setting | Settings screen: Speech engine Auto / Browser / Wispr (localStorage) + Wispr Flow connected / key not set badge | Partial — **Unverified** with a real key; selection and badge state only || Login / authentication | â€” | Not included â€” there is no login screen, no users table, no session, no auth secret |
 | Health endpoint (`/api/health`) | â€” | Not included â€” use `GET /api/summary` as a liveness check (verified: it returns JSON) |
 | CORS for other origins | â€” | Not included â€” no CORS headers are set anywhere in this repo |
 | Mobile (Expo) app | â€” | Not included in this repo â€” `package.json` declares an `apps/*` workspace, but there is no `apps/` folder here. [docs/PARITY.md](./docs/PARITY.md) describes the intended mobile app; treat it as a plan, not shipped code |
 | Diary photo OCR | â€” | Not included â€” listed as roadmap in the app's About screen |
 
 Cash/UPI note: the Summary screen splits jama into cash and UPI. Seeded history contains both, but the web UI and `POST /api/entries` never set `payment_mode`, so **new entries always count as neither cash nor UPI** â€” only the jama total moves. This is a bug found while writing this README (see [Known Limitations](#12-known-limitations-and-roadmap)).
+
+## Conversation mode (hands-free multi-turn)
+
+Tap the mic once, then keep talking — the app asks each follow-up and listens for your answer on its own. Follow-up answers are understood by the dialog engine (`packages/core/src/dialog.ts`), never re-sent as new commands. Every question also shows big tap buttons, and **Cancel / रद्द करें** (or saying "cancel / band karo / ruko") stops safely without saving.
+
+Exact phrases that work:
+
+| App asks | You can say |
+|---|---|
+| Read-back "…udhaar likhun? Haan ya galat bolein." | "haan", "ji haan", "theek hai", "likh do", "हाँ" / "nahi", "galat", "नहीं" |
+| "Kaun sa Suresh: gali 3 ya doodhwala?" | "doodhwala", "doodh wala", "दूध वाला", "gali teen", "pehla", "dusra", "Suresh Kumar" |
+| "Sau ya saath?" | "sau", "saath", "सौ", "साठ", "100", "60" |
+| "{name} naya hai. Naya khata kholun?" | "haan" (creates, entry continues) / "nahi" (asks correct name) |
+| "Kitne rupaye?" / "Kiska khata?" | "do sau", "dedh sau", "500" / any customer name |
+| Limit warning "Phir bhi likhun?" | "haan" / "nahi" |
+| Baki mismatch "Phir bhi likhun?" | "haan" / "nahi" |
+
+If you stay silent, the question repeats once in short form ("Haan ya na bolein?"); a second silence (or two unclear answers) shows tap buttons and stops listening. A session auto-cancels after 2 minutes. Settings has **Chalte rahein (hands-free)** (default OFF): after a finished entry the mic reopens for the next command.
+
+```mermaid
+stateDiagram-v2
+    idle --> awaiting_command: mic tap
+    awaiting_command --> awaiting_customer_choice: many matches
+    awaiting_command --> awaiting_new_customer_confirm: no match
+    awaiting_command --> awaiting_missing_name: no name
+    awaiting_command --> awaiting_missing_amount: no amount
+    awaiting_customer_choice --> awaiting_amount_choice: sau/saath
+    awaiting_amount_choice --> awaiting_limit_confirm: over limit
+    awaiting_limit_confirm --> awaiting_mismatch_confirm: baki mismatch
+    awaiting_mismatch_confirm --> awaiting_entry_confirm
+    awaiting_entry_confirm --> saving: haan
+    saving --> done: saved reply
+    awaiting_entry_confirm --> cancelled: nahi / cancel
+```
+
+Troubleshooting (conversation): use headphones to avoid the mic hearing the app's own voice; keep the Chrome tab focused (auto-listen needs the page active); if automatic listening is blocked, tap the big **🎤 बोलिए** button shown for that turn; if the recognizer errors mid-conversation you get a specific message plus tap buttons. Full design: [docs/DIALOG.md](./docs/DIALOG.md).
 
 ## 4. How to Use Each Feature
 
@@ -320,11 +359,11 @@ Small entries (under â‚¹500, confidence â‰¥ 0.8) auto-save about a secon
 | Amount would cross the credit limit | The limit-warning branch runs, but the read-back immediately overwrites its status text and cancels its speech, so the warning flashes past; the save is still allowed (see [4.9](#49-credit-limit-warning)) |
 | Offline while saving | The entry goes to the IndexedDB offline queue, the "Sync pending" banner appears, and it syncs on reconnect |
 | Microphone permission denied | The recogniser's `not-allowed` error is handled: status shows "Mic ki anumati nahi mili. Mic allow karein, ya neeche likhkar entry karein." and the manual panel opens |
-| Browser has no Web Speech API | A message says voice typing is not available in this browser and shows the text box / Demo button. (The Settings screen mentions a `/api/transcribe` audio fallback, but the current web UI does not call that route â€” see [Features](#3-features)) |
+| Browser has no Web Speech API | A message says voice typing is not available in this browser and shows the text box / Demo button. (The web UI calls `/api/transcribe` only when the Wispr speech engine is selected — see [Features](#3-features)) |
 | API or network failure while extracting/saving | Extraction failure shows "à¤•à¥à¤› à¤—à¤¡à¤¼à¤¬à¤¡à¤¼ à¤¹à¥à¤ˆ, à¤«à¤¿à¤° à¤¸à¥‡ à¤¬à¥‹à¤²à¤¿à¤". A failed save falls back to the offline queue |
 | Optional LLM fails or returns bad JSON | The Claude output is Zod-validated; any network error, non-200 response, unparseable text, or schema mismatch silently falls back to the deterministic rule parser |
 | Speech-to-text service not configured | `POST /api/transcribe` returns `501` with `{"error": "STT not configured â€” use text box", "fallback": "manual"}` (verified against the running server) |
-
+| Wispr failure/timeout | Falls through to legacy STT proxy when set (with safe wispr_error code), else the 501 manual-box response; UI shows Hindi fallback message and switches to browser speech for the session |
 ## 6. Tech Stack and Architecture
 
 ```mermaid
@@ -343,7 +382,7 @@ flowchart LR
         CU["/api/customers GETÂ·POST"]
         ST["/api/stock GETÂ·POST"]
         SU["GET /api/summary"]
-        TR["POST /api/transcribe"]
+        TR["GET status + POST /api/transcribe"]
     end
     subgraph Core["packages/core (shared, framework-free)"]
         PA["parser.ts â€” rule extraction"]
@@ -358,13 +397,13 @@ flowchart LR
         DB[("SQLite file<br/>data/aawaz.db<br/>better-sqlite3, WAL")]
     end
     EXT1["Anthropic Claude API<br/>(optional, only if key set)"]
-    EXT2["Whisper-compatible STT URL<br/>(optional, only if set)"]
+    EXT2["Wispr Flow API + Whisper-compatible STT URL<br/>(optional, only if set)"]
 
     UI -->|"fetch JSON"| EX & EN & CU & ST & SU
     IDB -->|"sync on 'online'"| EN
     EX --> PA
     EX -.->|"ANTHROPIC_API_KEY set"| EXT1
-    TR -.->|"STT_API_URL set"| EXT2
+    TR -.->|"WISPR_API_KEY set: Wispr ladder, else STT_API_URL set: legacy proxy, else 501"| EXT2
     EN & CU & ST & SU --> DB
     PA --> NU & CR & SC
     UI --> RP
@@ -467,7 +506,7 @@ Notes: `package.json` declares workspaces `packages/*` and `apps/*`, but there i
 | API keys | **None are required.** With no keys set, the deterministic rule parser handles all extraction and the browser's Web Speech API handles speech. See the variable table in [Installation](#8-installation) |
 | Database | None to install locally: SQLite is embedded via `better-sqlite3`, and the DB file is created and seeded automatically on first server use |
 
-What works with **no** keys at all: voice entry (in Chrome/Edge), jama, balance, summary, undo, disambiguation, stock, offline queue, WhatsApp links, Demo mode â€” the full demo. Keys only add: optional Claude-based extraction (`ANTHROPIC_API_KEY`) and an optional external speech-to-text endpoint (`STT_API_URL`/`STT_API_KEY`, route exists but the web UI does not call it).
+What works with **no** keys at all: voice entry (in Chrome/Edge), jama, balance, summary, undo, disambiguation, stock, offline queue, WhatsApp links, Demo mode â€” the full demo. Keys only add: optional Claude-based extraction (`ANTHROPIC_API_KEY`) and an optional external speech-to-text endpoint (`STT_API_URL`/`STT_API_KEY`, route is called by the web UI only when the Wispr speech engine is selected).
 
 ## 8. Installation
 
@@ -496,6 +535,11 @@ Then edit `.env.local`. Every variable from [.env.example](./.env.example), expl
 | `ANTHROPIC_API_KEY` | Enables optional Claude-based transcript extraction in `POST /api/extract`. Without it, the rule parser is used (full functionality) | Optional | `ANTHROPIC_API_KEY=` (leave empty, or your own key â€” never commit a real key) |
 | `STT_API_URL` | Whisper-compatible speech-to-text endpoint proxied by `POST /api/transcribe`. Without it, that route returns 501 | Optional | `STT_API_URL=` (leave empty) |
 | `STT_API_KEY` | Bearer token sent to `STT_API_URL` if set | Optional | `STT_API_KEY=` (leave empty) |
+| `WISPR_API_KEY` | Wispr Flow voice API key (server-only, never NEXT_PUBLIC_); empty = Wispr disabled | Optional | `WISPR_API_KEY=` (leave empty) |
+| `WISPR_API_URL` | Wispr Flow REST endpoint override | Optional | `WISPR_API_URL=https://platform-api.wisprflow.ai/api/v1/dash/api` |
+| `WISPR_LANGUAGES` | Wispr language hints (ISO 639-1, comma separated) | Optional | `WISPR_LANGUAGES=hi,en` |
+| `WISPR_ASSUMED_CONFIDENCE` | Confidence reported for Wispr transcripts (must stay below 0.8 auto-save threshold) | Optional | `WISPR_ASSUMED_CONFIDENCE=0.75` |
+| `WISPR_TIMEOUT_MS` | Wispr request timeout in milliseconds | Optional | `WISPR_TIMEOUT_MS=10000` |
 | `NEXT_PUBLIC_SHOP_UPI` | The shop's UPI id inserted into the WhatsApp reminder's `upi://pay` line. Has a built-in fallback of `kirana@paytm` | Optional | `NEXT_PUBLIC_SHOP_UPI=kirana@paytm` |
 | `NEXT_PUBLIC_SHOP_NAME` | Listed in `.env.example`, but **not read anywhere in the current code** (verified by search). Setting it changes nothing today | Optional (unused) | `NEXT_PUBLIC_SHOP_NAME=Aawaz Khata Kirana` |
 | `EXPO_PUBLIC_API_URL` | API base URL for the Expo mobile app. The mobile app is **not in this repo**, and nothing here reads this variable | Optional (unused here) | `EXPO_PUBLIC_API_URL=http://192.168.1.10:3000` |
@@ -601,7 +645,8 @@ There is also **no health endpoint**: `GET /api/health` returns the app's 404 pa
 | `GET /api/stock` | Lists stock items with qty, unit, reorder level | â€” |
 | `POST /api/stock` | Adds stock-in quantity (upserts by lowercase name) | `{ "name": "namak", "qty": 10, "unit": "packet" }` |
 | `GET /api/summary` | Today's totals, `total_due`, `pending` approvals, `due` promise list | â€” |
-| `POST /api/transcribe` | Proxies audio to `STT_API_URL` if configured; otherwise returns `501` with a manual-fallback message | raw audio body |
+| `GET /api/transcribe` | Provider status `{"providers":{"wispr":bool,"stt":bool}}` (booleans only, never secrets); `?warmup=1` fires a server-side Wispr warm-up and returns `{ok:true}` | — |`
+| `POST /api/transcribe` | Provider ladder: Wispr (JSON `{"audio":"<base64 16kHz WAV>","language":["hi","en"]}` when `WISPR_API_KEY` set) → legacy `STT_API_URL` proxy (raw audio body as before) → `501 {"error":"STT not configured — use text box","fallback":"manual"}`; errors carry safe `wispr_error` codes; guards: body > 3 MB → `413`, audio > 20 s → `400`, > 20 req/min/IP → `429 {"error":"rate_limited"}`; success `{"transcript","provider":"wispr"/"stt","detected_language"?,"confidence"}` | JSON `{"audio","language"?}` (Wispr path) or raw audio body (legacy STT path) |
 
 Validation is Zod-based. Bad entry bodies return `400` with `schema-invalid, repeat please`; a bad extract body returns `400 invalid body`; ambiguous `customer_name` returns `409 ambiguous_customer` with candidates; an unknown name returns `404 customer_not_found`.
 
@@ -641,7 +686,11 @@ A successful create returns the new `id`, `status` (`saved` or `pending_approval
 |---|---|---|
 | Microphone blocked / "Mic ki anumati nahi mili" | Permission denied, or the page is not a secure context | Allow the mic in the browser site settings. Serve over `https://` or use `http://localhost` â€” plain-HTTP LAN addresses generally cannot use the mic. The manual box still works |
 | Voice button does nothing / unsupported browser | `SpeechRecognition` is missing (for example Firefox) | Use Chrome or Edge, or use Demo mode / the manual text box. There is no installed speech engine to configure |
-| Missing env var warnings | None are required â€” the app runs with zero keys | Leave `ANTHROPIC_API_KEY`, `STT_API_URL`, and `STT_API_KEY` empty for the rule parser. Only set `NEXT_PUBLIC_SHOP_UPI` to change the WhatsApp UPI id |
+| Missing env var warnings | None are required — the app runs with zero keys | Leave `ANTHROPIC_API_KEY`, `STT_API_URL`, `STT_API_KEY`, and `WISPR_API_KEY` empty for the rule parser. Only set `NEXT_PUBLIC_SHOP_UPI` to change the WhatsApp UPI id |
+| Wispr key not set | Settings shows `Wispr Flow: key not set`; choosing the Wispr engine falls back to browser speech | Set `WISPR_API_KEY` to enable Wispr, or use Auto/Browser |
+| Wispr 401 | Bad/revoked key or API access not approved by Wispr | Check the key in the Developer Platform → API Keys; access may require Wispr approval |
+| Wispr 429 / rate_limited | Upstream quota or > 20 req/min/IP guard tripped | Wait and retry; server never logs audio or the key |
+| Microphone/format problems | `getUserMedia`/MediaRecorder blocked, non-HTTPS origin, or corrupt WAV header | Allow the mic on HTTPS/`localhost`, use Chrome/Edge, or type in the manual box |
 | Database looks empty / not seeded | `data/aawaz.db` was deleted or never created | Start the server and load any page once; `lib/db.ts` creates and seeds automatically. To reset, stop the server and delete `data/aawaz.db*` (this erases local data â€” **Unverified**, not run for this README) |
 | CORS error from another app or origin | This repo sets no CORS headers at all | There is no CORS config to tweak. A separate mobile app cannot call this API cross-origin until CORS headers are added in code (**Unverified** â€” no mobile app exists in this repo to test with) |
 | Port 3000 already in use | Another dev server is running (Next prints the existing URL and PID) | Stop the other server, or run on another port: `npx next dev -p 3100`. Note `npm run dev -- -p 3100` fails on npm 10 (it misparses the flag); the `--port` form failed the same way in testing â€” use the `npx` form |
@@ -659,9 +708,11 @@ Honest list, from reading the code:
 - **Promise dates are labels, not dates** ("Saturday (Shanivar)"), with no calendar math, sorting, or notifications.
 - **Stock never decreases** when udhaar items are given; only stock-in changes quantities.
 - **Language toggle is labels-only** â€” replies, chips, and read-backs stay Hindi/Hinglish; speech is always `hi-IN`.
-- **`/api/transcribe` is not wired into the web UI** â€” without Web Speech, the UI goes straight to the manual box. Settings copy mentions a Whisper fallback that the UI does not call.
+- **`/api/transcribe` legacy STT fallback is not the default UI path** — the web UI calls `/api/transcribe` only when the Wispr speech engine is selected; otherwise without Web Speech it goes straight to the manual box.
 - **No health endpoint** (`/api/health` is a 404 page). `GET /api/summary` is the liveness check.
-- **No tests for UI, API routes, or the database** â€” only the shared core parser/rules are tested (40 tests).
+- **Tests now cover UI voice flows (Playwright, fake recognizer), API routes, and the database-backed flows via the API** (`npm test`: 96 Vitest; `npm run test:e2e`: 27 passed, 1 mobile-only check skipped). Real-microphone accuracy is NOT covered — see docs/TEST_REPORT.md. â€” only the shared core parser/rules are tested (40 tests).
+- **Wispr text is edited by Wispr, so Wispr transcripts always need confirmation** (WISPR_ASSUMED_CONFIDENCE default 0.75 stays below the 0.8 auto-save threshold).
+- **API access may require approval from Wispr** (unapproved access fails soft and falls back).
 - **PWA caching is basic** â€” network-first for GET with cache fallback; mutations are never queued by the service worker (the offline queue is IndexedDB, at the entry level only).
 - **Mobile app is absent from this repo** â€” `docs/PARITY.md` describes the intended Expo app; this repo holds the shared core and the web API only.
 
@@ -671,7 +722,7 @@ Roadmap (from the app's own About/roadmap strings and docs â€” these are pl
 
 - **Voice stays in the browser where possible:** speech recognition uses the browser's Web Speech API. In Chrome, that means audio is processed by the browser vendor's service â€” it is not fully on-device. Read-backs use the browser's `speechSynthesis`.
 - **Transcripts are stored:** each saved entry keeps its spoken `transcript` and `confidence` in the local SQLite file. Treat `data/aawaz.db` as sensitive shop data.
-- **Optional external calls:** if `ANTHROPIC_API_KEY` is set, transcripts are sent to Anthropic for extraction. If `STT_API_URL` is set, audio posted to `/api/transcribe` is forwarded there. With no keys set, neither happens.
+- **Optional external calls:** if `ANTHROPIC_API_KEY` is set, transcripts are sent to Anthropic for extraction. If `STT_API_URL` is set, audio posted to `/api/transcribe` is forwarded there. With no keys set, neither happens. When `WISPR_API_KEY` is set, recorded audio is sent to Wispr's servers.
 - **No authentication or authorisation** exists. The owner/helper toggle is a UI workflow guard, not security. Anyone with the phone or the URL can read, write, approve, and undo.
 - **WhatsApp reminders are never auto-sent.** The app only builds a `wa.me` link with a prefilled message including the balance and a `upi://pay` line; the owner taps send in WhatsApp.
 - **Secrets:** `.env` and `.env.local` are git-ignored. Never commit real keys. `NEXT_PUBLIC_*` values are visible to browsers â€” never put a secret in them. Customer phone numbers in the seed data are demo placeholders.
@@ -740,7 +791,12 @@ Apply server secrets to **Production, Preview, and Development** unless noted. N
 |---|---|---|---|
 | `DATABASE_URL` (or Turso's `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`) | Your hosted DB provider (Neon/Turso) after creating the database | **Required for persistence** â€” does not exist in the current code until the `lib/db.ts` migration is done | Production, Preview, Development |
 | `ANTHROPIC_API_KEY` | Anthropic console | Optional â€” rule parser covers everything without it | Production, Preview, Development |
-| `STT_API_URL` | Your Whisper-compatible STT provider | Optional â€” `/api/transcribe` returns 501 without it, and the web UI does not call it | Production, Preview, Development |
+| `STT_API_URL` | Your Whisper-compatible STT provider | Optional â€” `/api/transcribe` returns 501 without it, and the web UI calls it only when the Wispr engine is selected | Production, Preview, Development |
+| `WISPR_API_KEY` | Wispr Flow Developer Platform -> API Keys | Optional -- `/api/transcribe` Wispr path disabled without it | Production, Preview, Development |
+| `WISPR_API_URL` | Wispr docs default (override only) | Optional | Production, Preview, Development |
+| `WISPR_LANGUAGES` | `hi,en` unless you need otherwise | Optional | Production, Preview, Development |
+| `WISPR_ASSUMED_CONFIDENCE` | Keep `0.75` (below 0.8 auto-save) | Optional | Production, Preview, Development |
+| `WISPR_TIMEOUT_MS` | `10000` unless tuned | Optional | Production, Preview, Development |
 | `STT_API_KEY` | Same STT provider | Optional, paired with `STT_API_URL` | Production, Preview, Development |
 | `NEXT_PUBLIC_SHOP_UPI` | Your shop's UPI id (for example from Paytm/PhonePe business) | Optional â€” falls back to `kirana@paytm` | Production, Preview, Development |
 | `NEXT_PUBLIC_SHOP_NAME` | Your shop name | Optional â€” currently **unused by the code**; harmless to set | Production, Preview |
@@ -767,10 +823,10 @@ Do **not** try to seed by shipping the local `data/aawaz.db` file â€” it is
 
 ### Function timeouts (LLM / transcription routes)
 
-- Routes that can wait on external services: **`/api/extract`** (optional Claude call, `lib/llm.ts`) and **`/api/transcribe`** (optional STT proxy). All other routes are local parser/SQLite work and finish fast.
-- **No `maxDuration` is set anywhere in the current code** (verified by search), so Vercel defaults apply.
+- Routes that can wait on external services: **`/api/extract`** (optional Claude call, `lib/llm.ts`) and **`/api/transcribe`** (optional Wispr/STT calls). All other routes are local parser/SQLite work and finish fast.
+- `app/api/transcribe/route.ts` sets `export const maxDuration = 30;` (in the code; **Unverified** on Vercel itself), so Vercel defaults apply everywhere else.
 - Verified against current Vercel documentation (the "Configuring Functions â€” Duration" page, fetched 2026-11-29): with fluid compute (the default), the default duration is **300s**, the Hobby maximum is **300s**, and Pro/Enterprise can go to **800s** (with an extended 1800s beta noted). **Doc-update note:** the page I fetched carried a "Last updated August 24, 2026" stamp, which is in the future relative to parts of this project's history â€” treat 300s/800s as "as fetched on 2026-11-29", and re-check the page before quoting plan limits to a judge.
-- Recommendation (**Unverified** â€” sensible but not applied or tested here): add `export const maxDuration = 60;` to `app/api/extract/route.ts` and `app/api/transcribe/route.ts` before deploying. Sixty seconds is far above the real provider calls, fails faster than the platform default on a hung upstream, and stays inside every plan. Do not describe this as already configured â€” it is not in the code.
+- **Applied here:** `app/api/transcribe/route.ts` sets `export const maxDuration = 30;`. For `app/api/extract/route.ts`, add `export const maxDuration = 60;` before deploying if needed (**Unverified** — not applied here).
 
 ### Microphone and speech on Vercel
 
@@ -809,6 +865,6 @@ Do **not** try to seed by shipping the local `data/aawaz.db` file â€” it is
 | Works on first deploy, data gone later | Ephemeral/read-only serverless filesystem with file SQLite | Expected behaviour, not a bug to chase. Migrate `lib/db.ts` to Turso/libSQL or Neon Postgres as described above |
 | Missing env vars in production | Vars set for the wrong environment, or no redeploy after adding them | Set values for Production (and Preview/Development as needed), then redeploy â€” env changes do not apply to old deployments |
 | Database connection errors | Wrong URL/token, wrong env scope, or the hosted DB was never created/seeded | Re-check the provider URL, confirm the tables exist (`customers`, `entries`, `stock`), and confirm the one-time seed ran. Until the migration exists, there is no valid `DATABASE_URL` for this codebase at all |
-| 504 / function timeout on `/api/extract` or `/api/transcribe` | Slow or hanging external LLM/STT call with no `maxDuration` set | Add `export const maxDuration = 60;` to those two routes (**Unverified** â€” not applied here), and remember both routes already fall back safely: extract falls back to the rule parser, transcribe returns a manual-fallback error |
+| 504 / function timeout on `/api/extract` or `/api/transcribe` | Slow or hanging external LLM/STT call | `/api/transcribe` sets `maxDuration = 30` (in code; **Unverified** on Vercel); for `/api/extract` add `export const maxDuration = 60;` if needed (**Unverified**), and remember both routes already fall back safely: extract falls back to the rule parser, transcribe returns a manual-fallback error |
 | CORS error from a mobile/web client | No CORS headers in this repo | Add CORS handling to the API routes in code, then redeploy (**Unverified** â€” no second client exists in this repo to test against) |
 | Mic does nothing on the deployed site | Non-Chrome browser, or mic permission denied | HTTPS is already provided by Vercel; use Chrome/Edge and allow the microphone. Firefox has no `SpeechRecognition` |
